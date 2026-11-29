@@ -88,11 +88,13 @@ Before deploying, comment out the `schedule` line in the polling handler. Webhoo
 ```hot
 check-channel-poll
 meta {
-  agent: SlackBot,
-  // schedule: "every 15 seconds",  // comment out scheduled polling in Hot Dev Cloud in favor of webhooks + Slack Events API
-  on-event: "slack-bot:check",
-  ...
+    agent: SlackBot,
+    doc: "Local dev trigger. Reads the channel and queues messages newer than the handled mark.",
+    // schedule: "every 15 seconds",  // comment out scheduled polling in Hot Dev Cloud in favor of webhooks + Slack Events API
+    on-event: "slack-bot:check",
+    sends: [{event: "slack-bot:message", doc: "Each new !ai command, then the latest chat message"}],
 }
+fn (event) { ... }
 ```
 
 Then deploy:
@@ -178,7 +180,12 @@ Events are delivered at least once, so `route-message` also reserves each messag
 To change the fallback (when no `!ai` command is found in history), edit `default-selection` in the `slack-bot` agent config in `bot.hot`:
 
 ```hot
-default-selection: {service: AiService.Anthropic, model: "claude-sonnet-5-5"},
+slack-bot SlackBot({
+  default-selection: {service: AiService.Anthropic, model: "claude-sonnet-5-5"},
+  system: "...",  // the full system prompt is in bot.hot
+  context-messages: 20,
+  poll-window-ms: 120000,
+})
 ```
 
 Make sure the matching API key is set in your context variables.
