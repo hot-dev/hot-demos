@@ -88,8 +88,10 @@ Before deploying, comment out the `schedule` line in the polling handler. Webhoo
 ```hot
 check-channel-poll
 meta {
+  agent: SlackBot,
   // schedule: "every 15 seconds",  // comment out scheduled polling in Hot Dev Cloud in favor of webhooks + Slack Events API
-  on-event: "slack-bot:check"
+  on-event: "slack-bot:check",
+  ...
 }
 ```
 
@@ -160,7 +162,7 @@ Local Dev (polling):                      Production (webhooks):
                                                └─ ask-ai → post reply
 ```
 
-All seven handlers belong to the `SlackBot` agent. Its config (default model, system prompt, context size, poll window) is the `slack-bot` instance at the top of `bot.hot`.
+All six handlers belong to the `SlackBot` agent. Its config (default model, system prompt, context size, poll window) is the `slack-bot` instance at the top of `bot.hot`.
 
 ## How Dual-Mode Works
 

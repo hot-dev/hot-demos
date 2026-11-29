@@ -20,10 +20,27 @@ fn () {
 test-unconfigured-provider-returns-message
 meta ["test"]
 fn () {
+  ::hot::ctx/set({"openai.api.key": ""})
   cmd ::bot/parse-ai-command("!ai gpt")
   response ::bot/ask-ai(cmd.service, cmd.model, "hello", "system")
   assert(contains(response, "OpenAI"))
   assert(contains(response, "not configured"))
+}
+
+test-selection-list-marks-unconfigured-active-provider
+meta ["test"]
+fn () {
+  ::hot::ctx/set({"openai.api.key": ""})
+  active ::bot/parse-ai-command("!ai gpt")
+  text ::bot/selection-list-text(active)
+  assert(contains(text, "`gpt-5.2`"))
+  assert(contains(text, "add `openai.api.key` to enable"))
+
+  ::hot::ctx/set({"openai.api.key": "test-key"})
+  configured ::bot/selection-list-text(active)
+  assert(contains(configured, "`gpt-5.2`"))
+  assert(not(contains(configured, "openai.api.key")))
+  ::hot::ctx/set({"openai.api.key": ""})
 }
 
 test-unknown-ai-command-is-not-a-selection
@@ -37,6 +54,7 @@ test-person-message-filter
 meta ["test"]
 fn () {
   assert(::bot/is-person-message({user: "U-1", text: "hi", ts: "1.0"}))
+  assert(::bot/is-person-message({user: "U-1", text: "hi", ts: "1.0", thread_ts: "1.0"}))
   assert(not(::bot/is-person-message({user: "U-1", bot_id: "B-1", text: "hi", ts: "1.0"})))
   assert(not(::bot/is-person-message({user: "U-1", subtype: "message_changed", ts: "1.0"})))
   assert(not(::bot/is-person-message({user: "U-1", text: "hi", ts: "2.0", thread_ts: "1.0"})))

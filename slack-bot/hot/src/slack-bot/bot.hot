@@ -157,12 +157,9 @@ selection-list-text fn (active: Map): Str {
     |> map((service) {
       svc service-info(service)
       key-name provider-key-name(service)
-      marker cond {
-        eq(service, active.service) => { ` :white_check_mark: \`${active.model}\`` }
-        not(is-configured(service)) => { ` _(add \`${key-name}\` to enable)_` }
-        => { "" }
-      }
-      `${svc.emoji}  *${svc.name}*${marker}`
+      active-tag if(eq(service, active.service), ` :white_check_mark: \`${active.model}\``, "")
+      key-tag if(not(is-configured(service)), ` _(add \`${key-name}\` to enable)_`, "")
+      `${svc.emoji}  *${svc.name}*${active-tag}${key-tag}`
     })
     |> join("\n")
 }
@@ -217,7 +214,7 @@ mark-handled fn (channel: Str, ts: Str, attempts: Int): Str {
   key handled-key(channel)
   current ::store/get(bot-state, key)
   cond {
-    lte(ts-value(ts), ts-value(current)) => { current }
+    lte(ts-value(ts), ts-value(current)) => { or(current, ts) }
     => {
       wrote ::store/put-if(bot-state, key, current, ts)
       cond {
@@ -229,12 +226,13 @@ mark-handled fn (channel: Str, ts: Str, attempts: Int): Str {
   }
 }
 
-// A top-level message from a person: not a bot post, an edit, or a thread reply
+// A top-level message from a person: not a bot post, an edit, or a thread reply.
+// Slack sets thread_ts == ts on a top-level parent once someone replies in a thread.
 is-person-message fn (msg: Map): Bool {
   and(
     is-null(msg.bot_id),
     is-null(msg.subtype),
-    is-null(msg.thread_ts)
+    or(is-null(msg.thread_ts), eq(msg.thread_ts, msg.ts))
   )
 }
 
@@ -416,8 +414,9 @@ fn (event) {
     }
 
     => {
-      // Keeps polling (if left on) from answering a message the webhook queued
-      mark-handled(channel, message.ts, 10)
+      // Keeps polling (if left on) from answering a message the webhook queued.
+      // Best-effort: put-if-missing above already prevents duplicate replies.
+      if-err(mark-handled(channel, message.ts, 10), null)
       cond {
         eq(cmd, "help") => {
           send("slack-bot:list-models", {channel: channel})
@@ -466,7 +465,12 @@ meta {
 fn (event) {
   selection event.data.selection
   svc service-info(selection.service)
-  post(event.data.channel, `${svc.emoji} Switched to *${svc.name}* \`${selection.model}\``)
+  hint if(
+    is-configured(selection.service),
+    "",
+    `\n_(add \`${provider-key-name(selection.service)}\` in Context Variables to enable)_`
+  )
+  post(event.data.channel, `${svc.emoji} Switched to *${svc.name}* \`${selection.model}\`${hint}`)
 }
 
 // Any other message: reply with the channel's model and recent history
