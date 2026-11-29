@@ -5,7 +5,7 @@
 test-parse-ai-help
 meta ["test"]
 fn () {
-  assert(eq(::bot/parse-ai-command("!ai"), "help"))
+  assert-eq("help", ::bot/parse-ai-command("!ai"))
 }
 
 test-parse-ai-command-normalizes-selection
@@ -13,8 +13,8 @@ meta ["test"]
 fn () {
   cmd ::bot/parse-ai-command("  !ai GPT  ")
   info ::bot/service-info(cmd.service)
-  assert(eq(info.name, "OpenAI"))
-  assert(eq(cmd.model, "gpt-5.2"))
+  assert-eq("OpenAI", info.name)
+  assert-eq("gpt-5.2", cmd.model)
 }
 
 test-unconfigured-provider-returns-message
@@ -24,4 +24,139 @@ fn () {
   response ::bot/ask-ai(cmd.service, cmd.model, "hello", "system")
   assert(contains(response, "OpenAI"))
   assert(contains(response, "not configured"))
+}
+
+test-unknown-ai-command-is-not-a-selection
+meta ["test"]
+fn () {
+  assert(is-null(::bot/parse-ai-command("!ai nonsense")))
+  assert(is-null(::bot/parse-ai-command("hello there")))
+}
+
+test-person-message-filter
+meta ["test"]
+fn () {
+  assert(::bot/is-person-message({user: "U-1", text: "hi", ts: "1.0"}))
+  assert(not(::bot/is-person-message({user: "U-1", bot_id: "B-1", text: "hi", ts: "1.0"})))
+  assert(not(::bot/is-person-message({user: "U-1", subtype: "message_changed", ts: "1.0"})))
+  assert(not(::bot/is-person-message({user: "U-1", text: "hi", ts: "2.0", thread_ts: "1.0"})))
+}
+
+test-handled-mark-only-moves-forward
+meta ["test"]
+fn () {
+  channel `C-HANDLED-${Uuid()}`
+  assert-eq(Dec("0"), ::bot/last-handled-ts(channel))
+
+  ::bot/mark-handled(channel, "1732900000.000200", 10)
+  ::bot/mark-handled(channel, "1732900000.000100", 10)
+  assert-eq(Dec("1732900000.000200"), ::bot/last-handled-ts(channel))
+
+  ::bot/mark-handled(channel, "1732900001.000000", 10)
+  assert-eq(Dec("1732900001.000000"), ::bot/last-handled-ts(channel))
+}
+
+test-agent-config
+meta ["test"]
+fn () {
+  agent ::bot/slack-bot
+  info ::bot/service-info(agent.default-selection.service)
+  assert-eq("Anthropic", info.name)
+  assert(gt(agent.context-messages, 0))
+  assert(contains(agent.system, "Slack"))
+}
+
+route fn (channel: Str, message: Map): Any? {
+  result ::bot/route-message({data: {channel: channel, message: message}})
+  result.routed
+}
+
+test-route-sends-each-command-to-its-handler
+meta ["test"]
+fn () {
+  channel `C-ROUTE-${Uuid()}`
+  assert-eq("slack-bot:list-models", route(channel, {user: "U-1", text: "!ai", ts: "10.0"}))
+  assert-eq("slack-bot:switch-model", route(channel, {user: "U-1", text: "!ai grok", ts: "11.0"}))
+  assert-eq("slack-bot:reply", route(channel, {user: "U-1", text: "what's new?", ts: "12.0"}))
+  assert-eq(null, route(channel, {user: "U-1", bot_id: "B-1", text: "hi", ts: "13.0"}))
+}
+
+test-route-ignores-a-redelivered-message
+meta ["test"]
+fn () {
+  channel `C-ROUTE-${Uuid()}`
+  message {user: "U-1", text: "hello", ts: "20.0"}
+  assert-eq("slack-bot:reply", route(channel, message))
+  again ::bot/route-message({data: {channel: channel, message: message}})
+  assert-eq(null, again.routed)
+  assert-eq(true, again.duplicate)
+}
+
+test-route-moves-the-handled-mark
+meta ["test"]
+fn () {
+  channel `C-ROUTE-${Uuid()}`
+  route(channel, {user: "U-1", text: "hello", ts: "1732900005.000000"})
+  assert-eq(Dec("1732900005.000000"), ::bot/last-handled-ts(channel))
+}
+
+// Build a request signed the way Slack signs Events API callbacks
+signed-request fn (body: Map, extra-headers: Map): ::hot::http/HttpRequest {
+  secret "test-signing-secret"
+  ::hot::ctx/set({"slack.signing.secret": secret})
+  raw ::hot::json/to-json(body)
+  ts Str(div(::hot::time/epoch-millis(::hot::time/now()), 1000) |> floor)
+  sig `v0=${::hot::hmac/hmac-sha256(secret, `v0:${ts}:${raw}`)}`
+  ::hot::http/HttpRequest({
+    method: "POST",
+    url: "https://example.test/slack-bot/events",
+    headers: {...extra-headers, "x-slack-request-timestamp": ts, "x-slack-signature": sig},
+    body: body,
+    body-raw: raw
+  })
+}
+
+test-webhook-rejects-unsigned-request
+meta ["test"]
+fn () {
+  ::hot::ctx/set({"slack.signing.secret": "test-signing-secret"})
+  request ::hot::http/HttpRequest({
+    method: "POST",
+    url: "https://example.test/slack-bot/events",
+    headers: {},
+    body: {type: "url_verification", challenge: "abc"},
+    body-raw: "{}"
+  })
+  assert-eq(401, ::bot/on-slack-event(request).status)
+}
+
+test-webhook-answers-url-verification
+meta ["test"]
+fn () {
+  response ::bot/on-slack-event(signed-request({type: "url_verification", challenge: "abc"}, {}))
+  assert-eq(200, response.status)
+  assert-eq("abc", response.body.challenge)
+}
+
+test-webhook-ignores-retries
+meta ["test"]
+fn () {
+  body {type: "event_callback", event: {type: "message", channel: "C-1", user: "U-1", text: "hi", ts: "1.0"}}
+  response ::bot/on-slack-event(signed-request(body, {"x-slack-retry-num": "1"}))
+  assert-eq(200, response.status)
+  assert-eq("retry", response.body.ignored)
+}
+
+test-webhook-queues-messages-for-the-bot-channel
+meta ["test"]
+fn () {
+  ::hot::ctx/set({"slack.channel.id": "C-BOT"})
+  queued ::bot/on-slack-event(signed-request(
+    {type: "event_callback", event: {type: "message", channel: "C-BOT", user: "U-1", text: "hi", ts: "1.0"}}, {}))
+  assert-eq(200, queued.status)
+  assert(is-null(queued.body.ignored))
+
+  other ::bot/on-slack-event(signed-request(
+    {type: "event_callback", event: {type: "message", channel: "C-OTHER", user: "U-1", text: "hi", ts: "1.0"}}, {}))
+  assert-eq(true, other.body.ignored)
 }
