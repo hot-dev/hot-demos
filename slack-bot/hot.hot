@@ -6,8 +6,14 @@
 
 ::env ::hot::env
 
+hot.set.profile "local-dev"
 hot.set.project "slack-bot"
 hot.set.remote "hot-dev"
+
+// Local Development Profile
+hot.profile.local-dev.user.email "local@hot.dev"
+hot.profile.local-dev.org.slug "local"
+hot.profile.local-dev.env.name "development"
 
 // Remote API (hot.dev)
 hot.remote.hot-dev.url ::env/get("HOT_API_URL", "https://api.hot.dev")
@@ -17,12 +23,12 @@ hot.remote.hot-dev.key ::env/get("HOT_API_KEY", "")
 hot.project.slack-bot.src.paths ["./hot/src"]
 hot.project.slack-bot.test.paths ["./hot/test"]
 hot.project.slack-bot.deps {
-    "hot.dev/hot-ai": "1.8.1",
-    "hot.dev/slack": "1.1.0",
-    "hot.dev/anthropic": "1.2.5",
-    "hot.dev/openai": "1.2.8",
-    "hot.dev/xai": "1.1.3",
-    "hot.dev/gemini": "1.1.3",
+    "hot.dev/hot-ai": "1.11.0",
+    "hot.dev/slack": "1.2.2",
+    "hot.dev/anthropic": "1.4.5",
+    "hot.dev/openai": "1.3.6",
+    "hot.dev/xai": "1.3.0",
+    "hot.dev/gemini": "1.3.0",
 }
 
 // Dev Server Configuration

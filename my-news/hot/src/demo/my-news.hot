@@ -84,7 +84,7 @@ summarize-news fn (news: Vec<Str>): Str {
   Keep each story to one line with the source name.`
 
   request MessagesPostRequest({
-    model: "claude-sonnet-4-5-20250929",
+    model: "claude-sonnet-4-5",
     max_tokens: 4096,
     messages: [
       InputMessage({
@@ -118,10 +118,10 @@ send-email fn (news: Str): POSTEmailsResponse {
   })
 }
 
-// This sends new via a schedule and when it receives a "send-my-news-now" event.
+// This sends news via a schedule and when it receives a "send-my-news-now" event.
 send-my-news
 meta {
-  schedule: "every day at 2pm",  // run every day at 2pm UTC (8am PST)
+  schedule: "every day at 2pm",  // run every day at 2pm UTC (8am CST / 6am PST)
   on-event: "send-my-news-now"
 }
 fn (event) {

@@ -45,5 +45,5 @@ Dev App at [app.hot.dev](https://app.hot.dev) instead.
 The GitHub Actions workflow installs the latest Hot CLI with
 `hot-dev/setup-hot` and runs:
 
-- `hot test` in each Hot project demo,
-- `npm ci && npm run build` in `hot-chat`.
+- `hot check` and `hot test` in each Hot project demo,
+- `npm ci`, `npm run build`, and `npm run typecheck` in `hot-chat`.

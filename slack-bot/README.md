@@ -2,15 +2,15 @@
 
 > **Tutorial:** [Build an AI Slack Bot with Claude, GPT, Grok, & Gemini](https://hot.dev/blog/build-ai-slack-bot) — full step-by-step guide on the Hot Dev Blog.
 
-An AI-powered Slack bot built entirely in Hot. Responds to messages in a dedicated channel with AI-generated replies, threaded for clean conversation flow.
+An AI-powered Slack bot built entirely in Hot. Responds to messages in a dedicated channel with AI-generated replies using recent channel messages as context.
 
 **Dual-mode architecture:** uses polling in local development and real-time Slack Events API webhooks in production.
 
 ## Features
 
-- **Multi-provider AI**: Switch providers and models live in Slack — `!ai haiku`, `!ai gpt-4o-mini`, `!ai grok`, `!ai gemini-2.5-pro`
+- **Multi-provider AI**: Switch providers and models live in Slack — `!ai claude`, `!ai opus`, `!ai gpt`, `!ai gpt-mini`, `!ai grok`, `!ai gemini`
 - **Dual-mode**: Polling (local dev) ↔ Webhooks (production)
-- **Thread replies**: Keeps the channel clean with threaded responses
+- **Conversation context**: Reads recent channel history before replying
 - **Signature verification**: Validates Slack webhook signatures in production
 
 ## Quick Start
@@ -32,7 +32,7 @@ An AI-powered Slack bot built entirely in Hot. Responds to messages in a dedicat
 ### 2. Run the Dev Server
 
 ```bash
-cd demos/slack-bot
+cd slack-bot
 hot dev --open
 ```
 
@@ -48,11 +48,17 @@ Hot Dev uses **context variables** for configuration and secrets. In the local H
 | `slack.channel.id` | The channel ID (`C...`) |
 | `anthropic.api.key` | Your Anthropic API key |
 
-If you're using a different default AI provider, set that provider's key instead (e.g., `openai.api.key`, `xai.api.key`, or `gemini.api.key`).
+To enable additional AI providers (`openai.api.key`, `xai.api.key`, or `gemini.api.key`), add their keys in Context Variables and uncomment their matching lines in `ask-ai` in `hot/src/slack-bot/bot.hot`.
 
 ### 4. Test It
 
-The bot polls the channel every 2 minutes for new messages. Trigger an immediate check:
+Run the unit tests first:
+
+```bash
+hot test
+```
+
+When `hot dev` is running, the bot polls the channel every 15 seconds for new messages. Trigger an immediate check:
 
 ```bash
 hot eval 'send("slack-bot:check")'
@@ -81,7 +87,7 @@ Before deploying, comment out the `schedule` line in the polling handler — web
 ```hot
 check-channel-poll
 meta {
-  // schedule: "every 2 minutes",  // comment out scheduled polling in Hot Dev Cloud in favor of webhooks + Slack Events API
+  // schedule: "every 15 seconds",  // comment out scheduled polling in Hot Dev Cloud in favor of webhooks + Slack Events API
   on-event: "slack-bot:check"
 }
 ```
@@ -127,7 +133,7 @@ The selection persists in the channel's chat history — no external state neede
 ```
 Local Dev (polling):                    Production (webhooks):
 
-  Schedule (every 2 min)                  Slack Events API
+  Schedule (every 15s)                    Slack Events API
          │                                       │
          ▼                                       ▼
   check-channel-poll()               on-slack-event(request)
@@ -144,17 +150,17 @@ Local Dev (polling):                    Production (webhooks):
                        │   └─ !ai gpt → ack switch     │   └─ !ai gpt → ack switch
                        │                               │
                        └─ regular message?             └─ regular message?
-                           ├─ detect-provider()            ├─ detect-provider()
+                           ├─ detect-selection()           ├─ detect-selection()
                            │   (scan last 100 msgs)        │   (scan last 100 msgs)
                            ├─ ask-ai(provider)             ├─ ask-ai(provider)
-                           └─ reply in thread              └─ reply in thread
+                           └─ post reply                   └─ post reply
 ```
 
 ## How Dual-Mode Works
 
 The bot supports two modes:
 
-- **Local dev** (`hot dev`): The scheduled poll runs every 2 minutes, fetches recent messages, and replies
+- **Local dev** (`hot dev`): The scheduled poll runs every 15 seconds, fetches recent messages, and replies
 - **Production** (`hot deploy`): The webhook endpoint receives real-time events from Slack's Events API
 
 For production, comment out the `schedule` line in the polling handler before deploying — webhooks handle messages in real time, so polling isn't needed.
@@ -164,7 +170,7 @@ For production, comment out the `schedule` line in the polling handler before de
 If you want to change the fallback (when no `!ai` command is found in history), edit one line in `bot.hot`:
 
 ```hot
-DEFAULT_SELECTION {service: "Anthropic", model: "claude-sonnet-4-5"}
+DEFAULT_SELECTION {service: AiService.Anthropic, model: "claude-sonnet-4-5"}
 ```
 
 Make sure the corresponding API key is set in your context variables.

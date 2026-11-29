@@ -12,7 +12,7 @@ jobs:
 
     steps:
       - name: Checkout hot-demos
-        uses: actions/checkout@v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install Hot
         uses: hot-dev/setup-hot@v1
@@ -21,9 +21,9 @@ jobs:
         run: hot version
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 22
+          node-version: '24'
           cache: npm
           cache-dependency-path: hot-chat/package-lock.json
 
@@ -35,19 +35,31 @@ jobs:
         run: npm run build
         working-directory: hot-chat
 
-      - name: Test my-news
-        run: hot test
-        working-directory: my-news
-
-      - name: Test slack-bot
-        run: hot test
-        working-directory: slack-bot
-
-      - name: Test hot-chat
-        run: hot test
+      - name: Typecheck hot-chat
+        run: npm run typecheck
         working-directory: hot-chat
 
-      - name: Test graph-rag-memory
-        run: hot test
+      - name: Check and test my-news
+        run: |
+          hot check
+          hot test
+        working-directory: my-news
+
+      - name: Check and test slack-bot
+        run: |
+          hot check
+          hot test
+        working-directory: slack-bot
+
+      - name: Check and test hot-chat
+        run: |
+          hot check
+          hot test
+        working-directory: hot-chat
+
+      - name: Check and test graph-rag-memory
+        run: |
+          hot check
+          hot test
         working-directory: graph-rag-memory
 
