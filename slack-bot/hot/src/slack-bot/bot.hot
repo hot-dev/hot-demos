@@ -10,6 +10,7 @@
 ::webhooks  ::slack::webhooks
 ::time      ::hot::time
 ::ctx       ::hot::ctx
+::store     ::hot::store
 
 // HTTP types for webhook handler
 HttpRequest  ::hot::http/HttpRequest
@@ -22,43 +23,83 @@ HttpResponse ::hot::http/HttpResponse
 ::gemini-chat    ::gemini::chat
 
 // ============================================================================
-// Configuration
+// The Agent
 // ============================================================================
+// Every handler below declares `agent: SlackBot`, so the Hot App groups them
+// on one agent dashboard with its own graph, runs, and health.
+
+AiService enum { Anthropic, OpenAi, Xai, Gemini }
+
+SlackBot
+meta {
+    doc: """
+  AI assistant for one Slack channel. Replies with the model the channel
+  picked using `!ai`, reading recent channel history as context. Polls the
+  channel in local dev and takes Slack Events API webhooks in production.
+  """,
+    agent: {
+      name: "Slack Bot",
+      tags: ["slack", "ai", "chat"],
+    },
+}
+type {
+  // {service, model} used until someone in the channel types `!ai <name>`
+  default-selection: Map,
+  // System prompt for every reply
+  system: Str,
+  // Recent messages sent to the model as context
+  context-messages: Int,
+  // How far back each poll reads the channel
+  poll-window-ms: Int,
+}
+
+slack-bot SlackBot({
+  default-selection: {service: AiService.Anthropic, model: "claude-sonnet-5-5"},
+  system: """
+    You are a helpful AI assistant in a Slack channel.
+    Keep responses concise and conversational.
+    Use Slack-compatible markdown formatting (*bold*, _italic_, `code`, ```code blocks```).
+    You will be given the recent conversation history for context.
+    Respond naturally to the latest message.
+    """,
+  context-messages: 20,
+  poll-window-ms: 120000,
+})
 
 get-channel-id
 meta {ctx: {"slack.channel.id": {required: true}}}
 fn (): Str { ::ctx/get("slack.channel.id") }
 
-AiService enum { Anthropic, OpenAi, Xai, Gemini }
-
-SYSTEM_PROMPT "You are a helpful AI assistant in a Slack channel.
-Keep responses concise and conversational.
-Use Slack-compatible markdown formatting (*bold*, _italic_, `code`, ```code blocks```).
-You will be given the recent conversation history for context —
-respond naturally to the latest message."
-
-// Number of recent messages to fetch for AI context
-CONTEXT_MESSAGES 20
-
 // ============================================================================
-// AI Model Selection — !ai commands in chat
+// AI Model Selection: !ai commands in chat
 // ============================================================================
 // Every alias maps to {service, model} so you can pick a provider OR a specific model.
-// Type `!ai sonnet` or `!ai gpt` or `!ai grok` — whatever feels natural.
 
 MODEL_ALIASES {
-  "claude":   {service: AiService.Anthropic, model: "claude-sonnet-4-5"},
-  "sonnet":   {service: AiService.Anthropic, model: "claude-sonnet-4-5"},
-  "opus":     {service: AiService.Anthropic, model: "claude-opus-4-6"},
+  "claude":   {service: AiService.Anthropic, model: "claude-sonnet-5-5"},
+  "sonnet":   {service: AiService.Anthropic, model: "claude-sonnet-5-5"},
+  "opus":     {service: AiService.Anthropic, model: "claude-opus-5-5"},
+  "haiku":    {service: AiService.Anthropic, model: "claude-haiku-5-5"},
   "gpt":      {service: AiService.OpenAi,    model: "gpt-5.2"},
   "gpt-5.2":  {service: AiService.OpenAi,    model: "gpt-5.2"},
   "gpt-mini": {service: AiService.OpenAi,    model: "gpt-5-mini"},
-  "grok":     {service: AiService.Xai,       model: "grok-4-1-fast"},
-  "gemini":   {service: AiService.Gemini,    model: "gemini-3-flash-preview"}
+  "grok":     {service: AiService.Xai,       model: "grok-4.3"},
+  "gemini":   {service: AiService.Gemini,    model: "gemini-3.8-flash"}
 }
 
-// Default selection (used when no !ai command found in history)
-DEFAULT_SELECTION {service: AiService.Anthropic, model: "claude-sonnet-4-5"}
+// Context variable that holds each provider's API key
+provider-key-name fn match (service: AiService): Str {
+  AiService.Anthropic => { "anthropic.api.key" }
+  AiService.OpenAi    => { "openai.api.key" }
+  AiService.Xai       => { "xai.api.key" }
+  AiService.Gemini    => { "gemini.api.key" }
+}
+
+// A provider is available once its API key is set in Context Variables
+is-configured fn (service: AiService): Bool {
+  key ::ctx/get(provider-key-name(service), null)
+  not(is-empty(Str(or(key, ""))))
+}
 
 // Display info for each service (emoji + display name)
 service-info fn match (service: AiService): Map {
@@ -67,10 +108,6 @@ service-info fn match (service: AiService): Map {
   AiService.Xai       => { {name: "xAI",       emoji: ":zap:"} }
   AiService.Gemini    => { {name: "Google",    emoji: ":sparkles:"} }
 }
-
-// ============================================================================
-// Command Parsing & Provider Detection
-// ============================================================================
 
 // Parse a message for an !ai command. Returns {service, model}, "help", or null.
 parse-ai-command fn (text: Str): Any? {
@@ -88,19 +125,22 @@ parse-ai-command fn (text: Str): Any? {
   }
 }
 
+is-ai-command fn (msg: Map): Bool {
+  is-some(parse-ai-command(or(msg.text, "")))
+}
+
 // Scan channel history for the most recent !ai selection.
-// Returns {service, model} to use.
-detect-selection fn (channel: Str, bot-user-id: Str): Map {
+// The selection lives in the channel itself, so it needs no stored state.
+detect-selection fn (channel: Str): Map {
   history ::channels/conversations-history(::channels/ConversationsHistoryRequest({
     channel: channel,
     limit: 100
   }))
 
   msg-selection fn cond (msg: Map): Map? {
-    eq(msg.user, bot-user-id) => { null }
-    is-some(msg.subtype)      => { null }
+    not(is-person-message(msg)) => { null }
     => {
-      cmd msg.text |> or("") |> parse-ai-command
+      cmd parse-ai-command(or(msg.text, ""))
       if(is-map(cmd), cmd)
     }
   }
@@ -108,7 +148,7 @@ detect-selection fn (channel: Str, bot-user-id: Str): Map {
   history.messages
     |> or([])
     |> reduce((acc, msg) { or(acc, msg-selection(msg)) }, null)
-    |> or(DEFAULT_SELECTION)
+    |> or(slack-bot.default-selection)
 }
 
 // Format the selection list for display
@@ -116,8 +156,10 @@ selection-list-text fn (active: Map): Str {
   [AiService.Anthropic, AiService.OpenAi, AiService.Xai, AiService.Gemini]
     |> map((service) {
       svc service-info(service)
-      marker if(eq(service, active.service), ` :white_check_mark: \`${active.model}\``, "")
-      `${svc.emoji}  *${svc.name}*${marker}`
+      key-name provider-key-name(service)
+      active-tag if(eq(service, active.service), ` :white_check_mark: \`${active.model}\``, "")
+      key-tag if(not(is-configured(service)), ` _(add \`${key-name}\` to enable)_`, "")
+      `${svc.emoji}  *${svc.name}*${active-tag}${key-tag}`
     })
     |> join("\n")
 }
@@ -126,23 +168,76 @@ selection-list-text fn (active: Map): Str {
 // AI Dispatch
 // ============================================================================
 
-ask-ai fn match (service: AiService, model: Str, message: Str, system: Str): Str {
+call-provider fn match (service: AiService, model: Str, message: Str, system: Str): Str {
   AiService.Anthropic => { ::anthropic-chat/chat(model, message, system) }
-  // Uncomment as you add API keys for additional providers:
-  // AiService.OpenAi => { ::openai-chat/chat(model, message, system) }
-  // AiService.Xai    => { ::xai-chat/chat(model, message, system) }
-  // AiService.Gemini => { ::gemini-chat/chat(model, message, system) }
-  => {
-    svc service-info(service)
-    concat(
-      svc.name,
-      " is not configured in this demo yet. Add its API key in Context Variables and uncomment its line in `ask-ai`."
-    )
+  AiService.OpenAi    => { ::openai-chat/chat(model, message, system) }
+  AiService.Xai       => { ::xai-chat/chat(model, message, system) }
+  AiService.Gemini    => { ::gemini-chat/chat(model, message, system) }
+}
+
+// Call the selected provider, or explain how to enable it
+ask-ai fn (service: AiService, model: Str, message: Str, system: Str): Str {
+  svc service-info(service)
+  key-name provider-key-name(service)
+  cond {
+    is-configured(service) => { call-provider(service, model, message, system) }
+    => { `${svc.name} is not configured. Add \`${key-name}\` in Context Variables, then try again.` }
   }
 }
 
 // ============================================================================
-// Message Handling (shared between polling and webhook modes)
+// Handled-Message Tracking
+// ============================================================================
+// The agent keeps one value per channel: the timestamp of the newest message
+// it has handled. Polling skips anything at or before it, so each message gets
+// exactly one reply even when a slow model call overlaps the next poll.
+// Writes go through `put-if`, which only replaces the value it read.
+
+bot-state ::store/Map({name: "slack-bot-state"})
+
+// Slack message timestamps ("1732900000.123456") sort messages in a channel
+ts-value fn (ts: Str?): Dec {
+  Dec(or(ts, "0"))
+}
+
+handled-key fn (channel: Str): Str {
+  `last-handled-ts:${channel}`
+}
+
+last-handled-ts fn (channel: Str): Dec {
+  ts-value(::store/get(bot-state, handled-key(channel)))
+}
+
+// Move the channel's mark forward to `ts`, never back. Retries when another
+// handler moved it between the read and the write.
+mark-handled fn (channel: Str, ts: Str, attempts: Int): Str {
+  key handled-key(channel)
+  current ::store/get(bot-state, key)
+  cond {
+    lte(ts-value(ts), ts-value(current)) => { or(current, ts) }
+    => {
+      wrote ::store/put-if(bot-state, key, current, ts)
+      cond {
+        wrote            => { ts }
+        lte(attempts, 1) => { err(`handled mark for ${channel} kept changing`) }
+        => { mark-handled(channel, ts, sub(attempts, 1)) }
+      }
+    }
+  }
+}
+
+// A top-level message from a person: not a bot post, an edit, or a thread reply.
+// Slack sets thread_ts == ts on a top-level parent once someone replies in a thread.
+is-person-message fn (msg: Map): Bool {
+  and(
+    is-null(msg.bot_id),
+    is-null(msg.subtype),
+    or(is-null(msg.thread_ts), eq(msg.thread_ts, msg.ts))
+  )
+}
+
+// ============================================================================
+// Slack Helpers
 // ============================================================================
 
 get-bot-user-id fn (): Str {
@@ -150,26 +245,24 @@ get-bot-user-id fn (): Str {
   auth.user_id
 }
 
-// Fetch recent channel messages and format as conversation context
+post fn (channel: Str, text: Str): Map {
+  ::messaging/chat-post-message(::messaging/ChatPostMessageRequest({
+    channel: channel,
+    text: text
+  }))
+}
+
+// Fetch recent channel messages and format them as conversation context
 fetch-context fn (channel: Str, bot-user-id: Str): Str {
   history ::channels/conversations-history(::channels/ConversationsHistoryRequest({
     channel: channel,
-    limit: CONTEXT_MESSAGES
+    limit: slack-bot.context-messages
   }))
-
-  is-not-ai-command fn (msg: Map): Bool {
-    msg.text
-      |> or("")
-      |> lowercase
-      |> trim
-      |> starts-with("!ai")
-      |> not
-  }
 
   history.messages
     |> or([])
     |> reverse
-    |> filter(is-not-ai-command)
+    |> filter((msg) { not(is-ai-command(msg)) })
     |> map((msg) {
       speaker if(eq(msg.user, bot-user-id), "Assistant", "User")
       `${speaker}: ${or(msg.text, "")}`
@@ -177,147 +270,224 @@ fetch-context fn (channel: Str, bot-user-id: Str): Str {
     |> join("\n")
 }
 
-// Handle a single message — dispatch !ai commands or reply with AI
-handle-message fn (channel: Str, message: Map, bot-user-id: Str): Map {
-  text or(message.text, "")
-  cmd parse-ai-command(text)
+// ============================================================================
+// Triggers
+// ============================================================================
+// Both triggers turn new Slack messages into `slack-bot:message` events.
+// Comment out the polling schedule before deploying to production, where the
+// webhook delivers messages in real time.
 
-  cond {
-    // !ai — show current model and available options
-    eq(cmd, "help") => {
-      active detect-selection(channel, bot-user-id)
-      svc service-info(active.service)
-      ::messaging/chat-post-message(::messaging/ChatPostMessageRequest({
-        channel: channel,
-        text: concat(
-          `*AI Model* — currently using ${svc.emoji} *${svc.name}* \`${active.model}\`\n\n`,
-          selection-list-text(active),
-          "\n\nSwitch: `!ai claude` · `!ai opus` · `!ai gpt` · `!ai gpt-mini` · `!ai grok` · `!ai gemini`"
-        )
-      }))
-    }
-
-    // !ai <selection> — acknowledge the switch with service + model
-    is-some(cmd) => {
-      svc service-info(cmd.service)
-      ::messaging/chat-post-message(::messaging/ChatPostMessageRequest({
-        channel: channel,
-        text: `${svc.emoji} Switched to *${svc.name}* \`${cmd.model}\``
-      }))
-    }
-
-    // Regular message — detect model from history and reply with context
-    => {
-      sel detect-selection(channel, bot-user-id)
-      context fetch-context(channel, bot-user-id)
-      prompt if(is-empty(context),
-        text,
-        `Recent conversation:\n\n${context}\n\n---\nRespond to the latest message.`
-      )
-
-      ai-response ask-ai(sel.service, sel.model, prompt, SYSTEM_PROMPT)
-      ::messaging/chat-post-message(::messaging/ChatPostMessageRequest({
-        channel: channel,
-        text: ai-response
-      }))
-    }
-  }
+poll-oldest fn (): Str {
+  ms-ago Str(sub(::time/epoch-millis(::time/now()), slack-bot.poll-window-ms))
+  concat(slice(ms-ago, 0, sub(length(ms-ago), 3)), ".", slice(ms-ago, sub(length(ms-ago), 3)))
 }
-
-// ============================================================================
-// Mode 1: Polling (Local Development)
-// ============================================================================
-// Comment out the schedule line before deploying to production.
-// In production, webhooks handle messages in real time — polling is not needed.
 
 check-channel-poll
 meta {
-  schedule: "every 15 seconds",  // comment out scheduled polling in Hot Dev Cloud in favor of webhooks + Slack Events API
-  on-event: "slack-bot:check"
+    agent: SlackBot,
+    doc: "Local dev trigger. Reads the channel and queues messages newer than the handled mark.",
+    schedule: "every 15 seconds",  // comment out scheduled polling in Hot Dev Cloud in favor of webhooks + Slack Events API
+    on-event: "slack-bot:check",
+    sends: [{event: "slack-bot:message", doc: "Each new !ai command, then the latest chat message"}],
 }
 fn (event) {
   channel get-channel-id()
   bot-user-id get-bot-user-id()
-
-  now ::time/now()
-  ms-ago Str(sub(::time/epoch-millis(now), 120000))
-  oldest concat(slice(ms-ago, 0, sub(length(ms-ago), 3)), ".", slice(ms-ago, sub(length(ms-ago), 3)))
+  key handled-key(channel)
+  mark ::store/get(bot-state, key)
 
   history ::channels/conversations-history(::channels/ConversationsHistoryRequest({
     channel: channel,
-    oldest: oldest,
+    oldest: poll-oldest(),
     limit: 50
   }))
 
-  messages or(history.messages, [])
-  latest first(messages)
+  // Slack returns newest first. Keep unhandled messages from people, oldest first.
+  pending history.messages
+    |> or([])
+    |> filter((msg) {
+      and(is-person-message(msg), ne(msg.user, bot-user-id), gt(ts-value(msg.ts), ts-value(mark)))
+    })
+    |> reverse
 
   cond {
-    // No messages or bot was the last to speak — nothing new to respond to
-    or(is-empty(messages), eq(latest.user, bot-user-id), is-some(latest.bot_id)) => { "no new messages" }
+    is-empty(pending) => { "no new messages" }
+
+    // Claim the batch before any model call. If another poll moved the mark
+    // since we read it, that poll owns these messages.
+    not(::store/put-if(bot-state, key, mark, last(pending).ts)) => { "claimed by another poll" }
 
     => {
-      messages
-        |> filter((msg) {
-          and(
-            ne(msg.user, bot-user-id),
-            is-null(msg.bot_id),
-            is-null(msg.subtype),
-            is-null(msg.thread_ts)
-          )
-        })
-        |> for-each((msg) { handle-message(channel, msg, bot-user-id) })
+      // Queue every !ai command, then one reply to the latest chat message.
+      // The reply reads recent history, so it covers the earlier ones.
+      commands filter(pending, is-ai-command)
+      chat filter(pending, (msg) { not(is-ai-command(msg)) })
+      for-each(commands, (msg) { send("slack-bot:message", {channel: channel, message: msg}) })
+      if(not(is-empty(chat)), send("slack-bot:message", {channel: channel, message: last(chat)}))
+      `queued ${add(length(commands), if(is-empty(chat), 0, 1))} of ${length(pending)} new message(s)`
     }
   }
 }
 
-// ============================================================================
-// Mode 2: Webhooks (Production / Deployed)
-// ============================================================================
-
+// Slack expects a 2xx within 3 seconds and retries otherwise. The webhook
+// verifies the request, queues the message, and returns at once.
 on-slack-event
 meta {
-  webhook: {
-    service: "slack-bot",
-    path: "/events",
-    method: "POST",
-    description: "Receive Slack Events API callbacks"
-  }
+    agent: SlackBot,
+    doc: "Production trigger for the Slack Events API. Verifies, filters, and queues messages.",
+    webhook: {
+      service: "slack-bot",
+      path: "/events",
+      method: "POST",
+      description: "Receive Slack Events API callbacks"
+    }
 }
 fn (request: HttpRequest): HttpResponse {
-  cond {
-    eq(request.body.type, "url_verification") => {
-      HttpResponse({
-        status: 200,
-        headers: {"content-type": "application/json"},
-        body: {challenge: request.body.challenge}
-      })
-    }
+  body request.body
+  event or(body.event, {})
 
+  cond {
     not(::webhooks/verify-request(request)) => {
       HttpResponse({status: 401, body: {error: "invalid signature"}})
     }
 
-    eq(request.body.type, "event_callback") => {
-      event request.body.event
+    eq(body.type, "url_verification") => {
+      HttpResponse({
+        status: 200,
+        headers: {"content-type": "application/json"},
+        body: {challenge: body.challenge}
+      })
+    }
 
-      cond {
-        and(eq(event.type, "message"), is-null(event.subtype), is-null(event.bot_id), is-null(event.thread_ts)) => {
-          bot-user-id get-bot-user-id()
-          if(ne(event.user, bot-user-id),
-            handle-message(or(event.channel, get-channel-id()), event, bot-user-id)
-          )
-          HttpResponse({status: 200, body: {ok: true}})
-        }
+    // A retry means an earlier delivery already reached us and was queued
+    is-some(get(request.headers, "x-slack-retry-num")) => {
+      HttpResponse({status: 200, body: {ok: true, ignored: "retry"}})
+    }
 
-        => {
-          HttpResponse({status: 200, body: {ok: true, ignored: true}})
-        }
-      }
+    and(
+      eq(body.type, "event_callback"),
+      eq(event.type, "message"),
+      eq(event.channel, get-channel-id()),
+      is-person-message(event)
+    ) => {
+      send("slack-bot:message", {channel: event.channel, message: event})
+      HttpResponse({status: 200, body: {ok: true}})
     }
 
     => {
-      HttpResponse({status: 200, body: {ok: true}})
+      HttpResponse({status: 200, body: {ok: true, ignored: true}})
     }
   }
+}
+
+// ============================================================================
+// Message Routing
+// ============================================================================
+// One handler per kind of message, so each shows up as its own node in the
+// agent graph. `route-message` only decides which one runs.
+//
+// Events are delivered at least once. Routing first reserves the message with
+// `put-if-missing`, so a redelivered or doubly queued message never reaches
+// the model a second time.
+
+routed-key fn (channel: Str, ts: Str): Str {
+  `routed:${channel}:${ts}`
+}
+
+route-message
+meta {
+    agent: SlackBot,
+    doc: "Routes a new channel message to the handler for its command.",
+    on-event: "slack-bot:message",
+}
+fn (event) {
+  channel event.data.channel
+  message event.data.message
+  cmd parse-ai-command(or(message.text, ""))
+
+  cond {
+    not(is-person-message(message)) => { {routed: null} }
+
+    // Only the first delivery of a message wins the reservation
+    not(::store/put-if-missing(bot-state, routed-key(channel, message.ts), true)) => {
+      {routed: null, duplicate: true}
+    }
+
+    => {
+      // Keeps polling (if left on) from answering a message the webhook queued.
+      // Best-effort: put-if-missing above already prevents duplicate replies.
+      if-err(mark-handled(channel, message.ts, 10), null)
+      cond {
+        eq(cmd, "help") => {
+          send("slack-bot:list-models", {channel: channel})
+          {routed: "slack-bot:list-models"}
+        }
+
+        is-some(cmd) => {
+          send("slack-bot:switch-model", {channel: channel, selection: cmd})
+          {routed: "slack-bot:switch-model"}
+        }
+        => {
+          send("slack-bot:reply", {channel: channel, message: message})
+          {routed: "slack-bot:reply"}
+        }
+      }
+    }
+  }
+}
+
+// `!ai`: show the current model and every option
+list-models
+meta {
+    agent: SlackBot,
+    doc: "Answers `!ai` with the current model and every provider.",
+    on-event: "slack-bot:list-models",
+}
+fn (event) {
+  channel event.data.channel
+  active detect-selection(channel)
+  svc service-info(active.service)
+  post(channel, concat(
+    `*AI Model*: currently using ${svc.emoji} *${svc.name}* \`${active.model}\`\n\n`,
+    selection-list-text(active),
+    "\n\nSwitch: `!ai claude` · `!ai opus` · `!ai haiku` · `!ai gpt` · `!ai gpt-mini` · `!ai grok` · `!ai gemini`"
+  ))
+}
+
+// `!ai <name>`: acknowledge the switch. The command message itself is the
+// stored selection, so later replies find it in the channel history.
+switch-model
+meta {
+    agent: SlackBot,
+    doc: "Acknowledges `!ai <name>`. Later replies find the command in channel history.",
+    on-event: "slack-bot:switch-model",
+}
+fn (event) {
+  selection event.data.selection
+  svc service-info(selection.service)
+  hint if(
+    is-configured(selection.service),
+    "",
+    `\n_(add \`${provider-key-name(selection.service)}\` in Context Variables to enable)_`
+  )
+  post(event.data.channel, `${svc.emoji} Switched to *${svc.name}* \`${selection.model}\`${hint}`)
+}
+
+// Any other message: reply with the channel's model and recent history
+reply-to-message
+meta {
+    agent: SlackBot,
+    doc: "Replies to a chat message with the channel's selected model and recent history.",
+    on-event: "slack-bot:reply",
+}
+fn (event) {
+  channel event.data.channel
+  text or(event.data.message.text, "")
+  sel detect-selection(channel)
+  context fetch-context(channel, get-bot-user-id())
+  prompt if(is-empty(context),
+    text,
+    `Recent conversation:\n\n${context}\n\n---\nRespond to the latest message.`
+  )
+  post(channel, ask-ai(sel.service, sel.model, prompt, slack-bot.system))
 }

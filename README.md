@@ -15,8 +15,9 @@ others.
 | `my-news`          | scheduled job that summarizes AI news with Claude and emails via Resend    |
 | `graph-rag-memory` | graph-RAG memory primitives and hybrid retrieval (function-driven)         |
 
-The Hot Chat walkthrough lives in the main Hot docs at
-[/docs/demos/hot-chat](https://hot.dev/docs/demos/hot-chat). The
+Walkthroughs for Hot Chat and Slack Bot live in the main Hot docs at
+[/docs/demos/hot-chat](https://hot.dev/docs/demos/hot-chat) and
+[/docs/demos/slack-bot](https://hot.dev/docs/demos/slack-bot). The
 [Agent Graph conventions](./docs/agent-graph.md) are also worth a quick read
 before you wire up a new agent.
 
@@ -45,5 +46,5 @@ Dev App at [app.hot.dev](https://app.hot.dev) instead.
 The GitHub Actions workflow installs the latest Hot CLI with
 `hot-dev/setup-hot` and runs:
 
-- `hot test` in each Hot project demo,
-- `npm ci && npm run build` in `hot-chat`.
+- `hot check` and `hot test` in each Hot project demo,
+- `npm ci`, `npm run build`, and `npm run typecheck` in `hot-chat`.

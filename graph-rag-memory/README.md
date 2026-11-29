@@ -15,8 +15,8 @@ a pure walkthrough of how memory accumulates and is queried.
 
 ## Dependencies
 
-Uses published `hot.dev/hot-ai` **1.8.1** from the Hot package registry —
-no sibling `hot` checkout required.
+Uses published `hot.dev/hot-ai` **1.11.0** from the Hot package registry
+(requires Hot CLI **3.0.16** or newer) — no sibling `hot` checkout required.
 
 No LLM or external API key is required. The demo supplies a tiny deterministic
 local embedding function so hybrid recall works in a self-contained project.

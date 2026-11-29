@@ -57,3 +57,9 @@ OR, you can trigger it manually by using `send` to send the event.  Notice this 
 ```sh
 hot eval 'send("send-my-news-now", {})'
 ```
+
+### Run Tests
+
+```sh
+hot test
+```

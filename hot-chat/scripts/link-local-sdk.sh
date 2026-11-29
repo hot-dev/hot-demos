@@ -11,7 +11,7 @@ if [[ ! -f "$SDK/package.json" ]]; then
   exit 1
 fi
 
-PNPM="npx --yes pnpm@9"
+PNPM="npx --yes pnpm@10"
 if command -v pnpm >/dev/null 2>&1 && pnpm --version >/dev/null 2>&1; then
   PNPM="pnpm"
 fi

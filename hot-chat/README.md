@@ -29,7 +29,7 @@ product.
 
 ## What You'll Need
 
-- **Hot CLI** — [hot.dev/download](https://hot.dev/download)
+- **Hot CLI** 3.0.16 or newer — [hot.dev/download](https://hot.dev/download)
 - **Node 20+** for the Next.js app
 - **A Hot API key** for your local dev environment (one-time, see below)
 - No LLM API keys are required to launch the UI. Add `ANTHROPIC_API_KEY` or
@@ -45,12 +45,12 @@ Two terminals.
 hot dev --open
 ```
 
-`hot dev` opens the Hot App at <http://localhost:4681> and registers both
+`hot dev` opens the Hot App at <http://localhost:4680> and registers both
 agents under one project. Leave it running.
 
 While the Hot App is open, generate an API key:
 
-> *Hot App → API Keys → New Key.* Copy the value.
+> *Hot App → API Keys → Create API Key.* Copy the value.
 
 ```bash
 # terminal 2 — chat UI
@@ -66,26 +66,27 @@ Team modes live.
 ## Suggested Walkthrough
 
 1. **Personal Mode.** Type `/remember I prefer launch updates that start
-   with blockers` and press Enter — you'll see `remembered` stream into
-   the assistant bubble. Click **Recall preferences** (a quick-prompt
-   chip) — the matching note comes back. Refresh the browser; ask
-   `/recall` again. Same answer, because memory is keyed on you, not on
-   the chat session.
-2. **Switch to Team Mode.** Type *"we decided to ship docs before
+   with blockers` and press Enter — the note is stored, and a short model
+   reply (or the offline notice without an LLM key) streams into the assistant
+   bubble. Click **Recall preferences** (a quick-prompt chip) to fill the
+   composer, then press Enter or click **Send** — the matching note comes back.
+   Refresh the browser; ask `/recall` again. Same answer, because memory is
+   keyed on you, not on the chat session.
+2. **Switch to TeamAgent (Team Mode).** Type *"we decided to ship docs before
    launch"*, then *"CI is the only blocker"*. With an Anthropic or OpenAI key
    configured, `/ask what is blocking launch?` streams a grounded reply that
    cites the matching record with attribution. Without a key, the command takes
    the same path up to the LLM call and then returns the offline stub.
 3. **Drag a file in.** Drop a small `notes.md` or `screenshot.png` (under
-   4 MB) onto the chat. A chip appears below the composer; the next
-   reply notes how many attachments were carried.
+   4 MB) onto the chat. A chip appears below the composer; the agent adds the
+   file's name, type, and size to the stored message and to the model prompt.
 4. **Inspect identity.** Click *Identity* in the toolbar. You'll see the
    exact `session_id` and `user_id` the agent is receiving —
    `person:<uuid>` in Personal Mode (memory follows the person),
    `web:chat:<uuid>` in Team Mode (memory follows the chat). Identity is
    `localStorage`-only.
 5. **Open the Agent Graph.** In the Hot App, click into either agent and
-   open *Agent Graph*. Each slash command shows up as its own typed
+   open the **Graph** tab. Each slash command shows up as its own typed
    event wired to its own handler — `team-agent:ask` to `ask-question`,
    `team-agent:record` to `record-message`, and so on.
 
@@ -178,7 +179,7 @@ openai.api.key      # required for OpenAI chat and/or OpenAI embeddings
 
 ## Local SDK development
 
-Hot Chat depends on [`@hot-dev/sdk`](https://www.npmjs.com/package/@hot-dev/sdk) (`^1.1.0`).
+Hot Chat depends on [`@hot-dev/sdk`](https://www.npmjs.com/package/@hot-dev/sdk) (`^1.4.0`).
 Normal installs use the published npm package:
 
 ```bash
@@ -222,10 +223,10 @@ Want to ship just one mode into your own project?
 3. Add the deps to your `hot.hot`:
 
    ```hot
-   "hot.dev/hot-ai":       "1.8.1",
-   "hot.dev/hot-ai-agent": "1.4.0",
-   "hot.dev/openai":       "1.2.7",
-   "hot.dev/anthropic":    "1.2.4",
+   "hot.dev/hot-ai":       "1.11.0",
+   "hot.dev/hot-ai-agent": "1.5.6",
+   "hot.dev/openai":       "1.3.6",
+   "hot.dev/anthropic":    "1.4.5",
    ```
 
 4. Rename the namespace in the source file to your agent's namespace
@@ -235,8 +236,8 @@ Want to ship just one mode into your own project?
    is for.
 
 For richer reference implementations, see the full TeamAgent and
-PersonalAgent in the main Hot repo (`hot/hot/src/team-agent/`,
-`hot/hot/src/personal-agent/`) — they add `/forget`, `/why`, `/export`,
+PersonalAgent in the main Hot repo (`hot/src/team-agent/`,
+`hot/src/personal-agent/`) — they add `/forget`, `/why`, `/export`,
 `/compact`, `/search`, scheduled digests, a `Researcher` peer, and more.
 
 ## Verification

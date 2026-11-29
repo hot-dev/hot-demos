@@ -28,6 +28,19 @@ show a graph that is essentially:
 Add a command by writing one more `on-event` handler — the graph stays
 accurate without extra wiring.
 
+`slack-bot` is one `SlackBot` agent fed by two triggers. Its graph should
+show:
+
+- a schedule node and a `slack-bot:check` event node, both into
+  `check-channel-poll`
+- a webhook node (`POST /events`) into `on-slack-event`
+- both handlers sending `slack-bot:message` into `route-message`
+- `route-message` sending `slack-bot:list-models`, `slack-bot:switch-model`,
+  and `slack-bot:reply`, each into its own handler
+
+Add a command by adding a branch to `route-message` and one more `on-event`
+handler.
+
 `graph-rag-memory` is memory-first rather than agent-first:
 
 - the current demo exposes seed and query functions

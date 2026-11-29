@@ -315,6 +315,12 @@ export default function Home() {
         } else if (chunk.type === "error") {
           failed = chunk.message;
           break;
+        } else if (chunk.type === "run:fail") {
+          failed = chunk.error || "Agent run failed.";
+          break;
+        } else if (chunk.type === "run:cancel") {
+          failed = chunk.reason || "Agent run was cancelled.";
+          break;
         }
       }
 

@@ -21,7 +21,7 @@ meta {
 
     The full-featured PersonalAgent (with `/forget`, `/export`,
     `/privacy`, `/inbox`, scheduled digests, a Researcher peer over
-    the `::ai::bus`, and more) lives in `hot/hot/src/personal-agent/`
+    the `::ai::bus`, and more) lives in `hot/src/personal-agent/`
     in the main Hot repo.
     """
 }
@@ -75,7 +75,7 @@ DEFAULT_OPENAI_MODEL "gpt-4o-mini"
 anthropic-api-key fn (): Str {
     from-ctx ::ctx/get("anthropic.api.key", null)
     cond {
-        not(is-empty(or(from-ctx, ""))) => { Str(from-ctx) }
+        not(is-null(from-ctx)) => { Str(from-ctx) }
         => { ::env/get("ANTHROPIC_API_KEY", "") }
     }
 }
@@ -83,7 +83,7 @@ anthropic-api-key fn (): Str {
 openai-api-key fn (): Str {
     from-ctx ::ctx/get("openai.api.key", null)
     cond {
-        not(is-empty(or(from-ctx, ""))) => { Str(from-ctx) }
+        not(is-null(from-ctx)) => { Str(from-ctx) }
         => { ::env/get("OPENAI_API_KEY", "") }
     }
 }
@@ -165,7 +165,9 @@ embedding-provider-label fn (): Str {
     }
 }
 
-MEMORY_AGENT_NAME if(eq(embedding-provider-label(), "openai"), `${AGENT_NAME}:openai`, AGENT_NAME)
+memory-agent-name fn (): Str {
+    if(eq(embedding-provider-label(), "openai"), `${AGENT_NAME}:openai`, AGENT_NAME)
+}
 
 openai-embed fn (text: Str): Vec<Dec> {
     ::ctx/set({"openai.api.key": openai-api-key()})
@@ -218,7 +220,9 @@ memory-embedding fn (): EmbeddingOptions {
     }
 }
 
-memory-opts MemoryOptions({embedding: memory-embedding()})
+memory-opts fn (): MemoryOptions {
+    MemoryOptions({embedding: memory-embedding()})
+}
 
 // ============================================================================
 // Shared helpers
@@ -241,7 +245,7 @@ session-from-data fn (data: Map, identity: Identity): Session {
 }
 
 make-memory fn (session: Session, identity: Identity): ::memory/AgentMemory {
-    ::memory/create-memory-with-options(MEMORY_AGENT_NAME, session, identity, memory-opts)
+    ::memory/create-memory-with-options(memory-agent-name(), session, identity, memory-opts())
 }
 
 // `reply` packages a fully-formed final string as a `start` / `delta` /
@@ -309,12 +313,14 @@ llm-tools [
     ::tool/from-fn(record-task-completion, {name: "record_task_completion"}),
 ]
 
-chat-opts ::ai-chat/ChatOptions({
-    chat-stream-fn: chat-with-tools-stream,
-    model: chat-model(),
-    max-iterations: 4,
-    tools: llm-tools,
-})
+chat-opts fn (): ::ai-chat/ChatOptions {
+    ::ai-chat/ChatOptions({
+        chat-stream-fn: chat-with-tools-stream,
+        model: chat-model(),
+        max-iterations: 4,
+        tools: llm-tools,
+    })
+}
 
 // ----------------------------------------------------------------------------
 // Shared TurnConfig for every free-chat / synthesis handler
@@ -324,14 +330,16 @@ FREE_CHAT_SYSTEM `You are the user's personal assistant. Be concise, direct, and
 
 You can call the tool \`record_task_completion(task)\` to mark a personal task as done. Call it ONLY when the user clearly reports finishing a task that appears in the memory excerpts (e.g. "I got a haircut" with "TODO: get haircut" in memory). Pass the short task name (e.g. "get haircut"), not a sentence. Do not invent completions.`
 
-turn-cfg TurnConfig({
-    rt: rt,
-    agent-name: MEMORY_AGENT_NAME,
-    stream-label: STREAM_LABEL,
-    chat-opts: chat-opts,
-    system-base: FREE_CHAT_SYSTEM,
-    memory-opts: memory-opts,
-})
+turn-cfg fn (): TurnConfig {
+    TurnConfig({
+        rt: rt,
+        agent-name: memory-agent-name(),
+        stream-label: STREAM_LABEL,
+        chat-opts: chat-opts(),
+        system-base: FREE_CHAT_SYSTEM,
+        memory-opts: memory-opts(),
+    })
+}
 
 base-input fn (d: Map, session: Session, sender: Identity, text: Str): TurnInput {
     TurnInput({
@@ -384,7 +392,7 @@ run-synthesis fn (d: Map, session: Session, sender: Identity, system: Str): Map 
         persist-assistant: false,
         system-override: system,
     })
-    ::chat-turn/run-chat-turn(turn-cfg, input)
+    ::chat-turn/run-chat-turn(turn-cfg(), input)
 }
 
 // ============================================================================
@@ -413,7 +421,7 @@ fn (event) {
     text     Str(or(d.text, ""))
     atts     or(d.attachments, ::att/from-body(d))
     input    TurnInput({...untype(base-input(d, session, sender, text)), attachments: atts})
-    ::chat-turn/run-chat-turn(turn-cfg, input)
+    ::chat-turn/run-chat-turn(turn-cfg(), input)
 }
 
 // --- Read ------------------------------------------------------------------
